@@ -86,6 +86,17 @@ cp -R "$KIT_SOURCE/lib" "$APP_DIR/Contents/Resources/kit/"
 cp -R "$KIT_SOURCE/src" "$APP_DIR/Contents/Resources/kit/"
 cp "$KIT_SOURCE/recipe.json" "$APP_DIR/Contents/Resources/kit/"
 
+# quick-install.sh's ASI/DLL mod step (tools/asi) patches the cached kit for
+# one player's mods: the template gets the kit as it comes
+BUNDLE_KIT="$APP_DIR/Contents/Resources/kit"
+for f in src/main.cpp recipe.json; do
+    unzip -p "$ZIP_FILE" "Liberty Pro Max Builder.app/Contents/Resources/kit/$f" > "$BUNDLE_KIT/$f"
+done
+if [ -f "$BUNDLE_KIT/bin/recomp_lift.real" ]; then
+    mv -f "$BUNDLE_KIT/bin/recomp_lift.real" "$BUNDLE_KIT/bin/recomp_lift"
+fi
+rm -f "$BUNDLE_KIT/src/asi_runtime.cpp" "$BUNDLE_KIT/src/asi_config.inc"
+
 # Apply Complete Edition script & savegame compatibility patches to kit
 echo "--> Applying engine compatibility hooks (CE phone fix, savegame CRC32/size bypass)..."
 MANIFEST="$APP_DIR/Contents/Resources/kit/manifest/gtaiv.manifest"

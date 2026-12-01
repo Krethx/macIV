@@ -99,6 +99,38 @@ Run the same one-liner again at any time — it automatically reuses the game fi
 
 ---
 
+## ASI / DLL Mods (ScriptHook & Trainers)
+
+macIV can load Windows `.asi`/`.dll` mods such as **Aru's C++ ScriptHook** and the **Native Trainer**. Because macIV runs the game as ARM64 code translated ahead of time, with no x86 emulator at run time, mods are **translated together with `GTAIV.exe` when you install**, then loaded when the game starts the same way an ASI loader would.
+
+1. Put the mods in the game folder the installer uses:
+   - every `*.asi` in the game folder, `scripts/` or `plugins/` is loaded;
+   - other DLLs (in any subfolder) are loaded when they are listed in a `macIV-dlls.txt` file in the game folder, one path per line;
+   - DLLs that a mod imports and that sit next to it or in the game folder (for example `ScriptHook.dll`) come along automatically.
+
+   For ScriptHook on v1.0.8.0, use the 1.0.8.0 ScriptHook (`ScriptHook.dll` + `ScriptHookHook.dll`) with your `.asi` scripts or trainer.
+2. Run the one-liner again. If macIV is already installed, it reads the game files from the installed app, so either put the mods in `Grand Theft Auto IV.app/Contents/Resources/GameData` or pass your game folder:
+
+   ```sh
+   curl -fsSL https://raw.githubusercontent.com/tanmayisdumb/macIV/main/quick-install.sh | bash -s -- ~/path/to/GTAIV
+   ```
+
+   The installer lists the mods it picked up (or skipped, and why). The full report is in `/tmp/maciv_builder/asi/report.txt`. Adding, removing or updating a mod means one full re-translation, as on the first install.
+
+**Options:**
+- `MACIV_ASI=0` (installer) builds without mods.
+- `MACIV_ASI_SKIP="name.asi,other*.asi"` (installer) leaves the matching mods out.
+- `GTAIV_ASI=0` (when launching the game) keeps the translated mods from loading.
+
+**How it works:** `tools/asi/asi_prepare.py` rebases each mod to a free part of the game's address space and moves static TLS into the runtime. It also applies known cross-module patches (such as the 1.0.8.0 ScriptHook shim) and recovers switch jump tables. `recomp_lift_wrapper.sh` adds the modules to the kit's translator, and `tools/asi/asi_runtime.cpp` loads them at startup. That loader also supplies thread-local storage, fibers (used for ScriptHook scripts) and a few Windows APIs the runtime lacks. The prepared copies replace the mods in the app's `GameData`; the originals are kept in `GameData/.macIV/asi-originals`. When the game starts, `gtaiv: ASI: … loaded at …` lines on stderr confirm which mods loaded.
+
+**Limitations:**
+- Mods that patch the game's x86 code at run time can't work, because the game runs translated code. That covers FusionFix, ZolikaPatch and most hook-based fixes; macIV already includes over 100 of their fixes.
+- ScriptHook .NET and other .NET mods aren't supported.
+- Mods whose code is generated or unpacked at run time aren't supported either.
+
+---
+
 ## Direct Downloads
 
 | File | Description |

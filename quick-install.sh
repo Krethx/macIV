@@ -552,6 +552,109 @@ with open(path, 'w') as f:
 EOF
 fi
 
+# ASI / DLL mods (tools/asi, README "ASI / DLL Mods"). There is no x86
+# emulator at run time, so the mods in the game folder (*.asi there, in
+# scripts/ or plugins/, and the DLLs listed in macIV-dlls.txt) are translated
+# along with GTAIV.exe and loaded when the game starts. MACIV_ASI=0 skips them.
+KIT_DIR="$BUILDER_APP/Contents/Resources/kit"
+ASI_OUT="$BUILDER_DIR/asi"
+ASI_TOOLS="$TMP/asi_tools"
+ASI_STAMP="none"
+
+# The kit as it comes: its own main.cpp, recipe.json and recomp_lift
+asi_reset() {
+	local f
+	if [ -f "$BUILDER_ZIP" ]; then
+		for f in src/main.cpp recipe.json; do
+			if unzip -p "$BUILDER_ZIP" "Liberty Pro Max Builder.app/Contents/Resources/kit/$f" > "$KIT_DIR/$f.tmp" 2>/dev/null \
+				&& [ -s "$KIT_DIR/$f.tmp" ]; then
+				mv "$KIT_DIR/$f.tmp" "$KIT_DIR/$f"
+			else
+				rm -f "$KIT_DIR/$f.tmp"
+			fi
+		done
+	fi
+	if [ -f "$KIT_DIR/bin/recomp_lift.real" ]; then
+		mv -f "$KIT_DIR/bin/recomp_lift.real" "$KIT_DIR/bin/recomp_lift"
+	fi
+	rm -rf "$KIT_DIR/asi"
+	rm -f "$KIT_DIR/src/asi_runtime.cpp" "$KIT_DIR/src/asi_config.inc"
+	ASI_STAMP="none"
+}
+
+asi_get_tools() {
+	local f
+	mkdir -p "$ASI_TOOLS"
+	for f in asi_prepare.py asi_recipe.py asi_runtime.cpp recomp_lift_wrapper.sh; do
+		if [ -f "$SCRIPT_DIR/tools/asi/$f" ]; then
+			cp "$SCRIPT_DIR/tools/asi/$f" "$ASI_TOOLS/$f"
+		else
+			curl -fsSL "https://raw.githubusercontent.com/tanmayisdumb/macIV/main/tools/asi/$f" -o "$ASI_TOOLS/$f" 2>/dev/null || return 1
+		fi
+	done
+}
+
+# Hooks src/asi_runtime.cpp into the kit's main.cpp: it sets up the mods
+# before the game starts.
+asi_patch_main() {
+	python3 - "$KIT_DIR/src/main.cpp" << 'EOF'
+import sys
+path = sys.argv[1]
+with open(path) as f:
+    c = f.read()
+decl_at = 'bool GtaivThreadQos(recomp::gaddr entry, uint64_t param, recomp::platform::ThreadQos* out);\n'
+call_at = '  game.read_redirect = ReadRedirect;\n'
+if 'GtaivAsiConfigure' not in c:
+    if c.count(decl_at) != 1 or c.count(call_at) != 1:
+        sys.exit('main.cpp: not the version macIV knows')
+    c = c.replace(decl_at, decl_at + '\n// asi_runtime.cpp (macIV): ASI/DLL mods translated with the game.\n'
+                  'void GtaivAsiConfigure(recomp::GameConfig& game, const std::string& game_dir);\n')
+    c = c.replace(call_at, call_at + '  GtaivAsiConfigure(game, game_dir);\n')
+with open(path, 'w') as f:
+    f.write(c)
+EOF
+}
+
+asi_install() {
+	mkdir -p "$KIT_DIR/asi"
+	cp "$ASI_OUT/lift.args" "$ASI_TOOLS/asi_recipe.py" "$KIT_DIR/asi/" || return 1
+	cp "$ASI_TOOLS/asi_runtime.cpp" "$ASI_OUT/asi_config.inc" "$KIT_DIR/src/" || return 1
+	mv "$KIT_DIR/bin/recomp_lift" "$KIT_DIR/bin/recomp_lift.real" || return 1
+	cp "$ASI_TOOLS/recomp_lift_wrapper.sh" "$KIT_DIR/bin/recomp_lift" || return 1
+	chmod +x "$KIT_DIR/bin/recomp_lift"
+	asi_patch_main || return 1
+	python3 "$KIT_DIR/asi/asi_recipe.py" --kit "$KIT_DIR" > /dev/null || return 1
+	ASI_STAMP="$(cat "$KIT_DIR/asi/lift.args" "$KIT_DIR/asi/asi_recipe.py" "$KIT_DIR/src/asi_runtime.cpp" \
+		"$KIT_DIR/src/asi_config.inc" "$KIT_DIR/bin/recomp_lift" | shasum -a 256 | awk '{print $1}')"
+}
+
+asi_reset
+rm -rf "$ASI_OUT"
+if [ "${MACIV_ASI:-1}" = 0 ]; then
+	ok "ASI/DLL mods skipped (MACIV_ASI=0)"
+elif ! asi_get_tools; then
+	printf '  %sWarning:%s could not get the ASI tools: building without ASI/DLL mods\n' "$GOLD" "$RESET"
+else
+	asi_rc=0
+	python3 "$ASI_TOOLS/asi_prepare.py" --game "$ASSET_SRC" --exe "${PATCHED_EXE:-$ASSET_SRC/GTAIV.exe}" \
+		--out "$ASI_OUT" > "$TMP/asi_prepare.log" 2>&1 || asi_rc=$?
+	if [ "$asi_rc" = 0 ]; then
+		if asi_install; then
+			ok "ASI/DLL mods: $(grep -c '^{' "$ASI_OUT/asi_config.inc") module(s) to translate with the game"
+			sed 's/^/      /' "$ASI_OUT/report.txt"
+		else
+			asi_reset
+			printf '  %sWarning:%s could not add the ASI/DLL mods to the build kit: building without them\n' "$GOLD" "$RESET"
+		fi
+	elif [ "$asi_rc" = 3 ]; then
+		ok "No ASI/DLL mods in the game folder"
+		if [ -s "$ASI_OUT/report.txt" ]; then sed 's/^/      /' "$ASI_OUT/report.txt"; fi
+	else
+		printf '  %sWarning:%s preparing the ASI/DLL mods failed: building without them\n' "$GOLD" "$RESET"
+		tail -n 5 "$TMP/asi_prepare.log" | sed 's/^/      /'
+	fi
+fi
+
 # ---------------------------------------------------------------------------
 # Step 4: Translating & compiling native game engine
 # ---------------------------------------------------------------------------
@@ -570,7 +673,12 @@ BUILD_WORK="$BUILDER_DIR/work"
 if [ -d "$BUILD_WORK" ] && [ ! -f "$BUILD_WORK/gtaiv" ]; then
 	rm -rf "$BUILD_WORK/lto-cache" "$BUILD_WORK/gtaiv" 2>/dev/null || true
 fi
+# The translated code has to match the ASI/DLL mods: start over when they changed
+if [ -d "$BUILD_WORK" ] && [ "$(cat "$BUILD_WORK/.macIV-asi" 2>/dev/null || echo none)" != "$ASI_STAMP" ]; then
+	rm -rf "$BUILD_WORK"
+fi
 mkdir -p "$BUILD_WORK"
+echo "$ASI_STAMP" > "$BUILD_WORK/.macIV-asi"
 
 BUILD_SRC="$ASSET_SRC"
 if [ -n "$PATCHED_EXE" ]; then
@@ -790,6 +898,13 @@ if [ "$FANCY" = yes ]; then
 else
 	echo "==> Baking game files into the app..."
 	bake_files
+fi
+
+# The prepared ASI/DLL mods over the copies of the originals (the translated
+# code is theirs; the originals are kept in GameData/.macIV/asi-originals)
+if [ "$ASI_STAMP" != none ] && [ -d "$ASI_OUT/gamedata" ]; then
+	cp -R "$ASI_OUT/gamedata/." "$GDATA/"
+	ok "ASI/DLL mods installed in the app's game folder"
 fi
 
 # Detect Complete Edition episodes
