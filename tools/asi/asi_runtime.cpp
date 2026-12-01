@@ -13,8 +13,9 @@
 //     the runtime only does itself for x64 guests;
 //   - loads the mods (LoadLibraryA, as an ASI loader does) on the game's
 //     main thread before the EXE's entry point runs;
-//   - provides the Win32 functions the runtime lacks and ScriptHook needs,
-//     fibers above all (its scripts run as fibers).
+//   - provides the Win32 functions the runtime lacks and mods need: fibers
+//     (ScriptHook's scripts run as fibers) and profile (.ini) files
+//     (trainers keep their settings in them).
 // GTAIV_ASI=0 in the environment turns all of it off.
 
 #if !defined(__aarch64__)
@@ -23,6 +24,7 @@
 
 #include <CommonCrypto/CommonDigest.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 
 #include <algorithm>
 #include <atomic>
@@ -693,5 +695,257 @@ HLE("user32.dll", CallWindowProcW, 5) {
   return CallGuest(c, ThunkFor("user32.dll", "CallWindowProcA"),
                    {Arg(c, 0), Arg(c, 1), Arg(c, 2), Arg(c, 3), Arg(c, 4)});
 }
+
+// Profile (.ini) files. The runtime has no GetPrivateProfile*A or
+// WritePrivateProfileStringA, and Trainer.asi reads and saves its
+// settings in ./trainer.ini through them. As in Windows, section and key
+// names match without regard to case, a line starting with ';' is a
+// comment, and a value is trimmed of white space and of one pair of
+// quotes. Writing keeps the file's other lines.
+namespace {
+
+using IniLines = std::vector<std::string>;
+
+std::mutex g_ini_mu;
+struct IniCacheEntry {
+  long long mtime_ns = -1;
+  long long size = -1;
+  std::shared_ptr<const IniLines> lines;
+};
+std::map<std::string, IniCacheEntry> g_ini_cache;
+
+std::string IniTrim(const std::string& s) {
+  size_t b = s.find_first_not_of(" \t"), e = s.find_last_not_of(" \t");
+  return b == std::string::npos ? std::string() : s.substr(b, e - b + 1);
+}
+
+std::string IniLower(std::string s) {
+  for (char& ch : s) ch = char(std::tolower(static_cast<unsigned char>(ch)));
+  return s;
+}
+
+enum class IniKind { Other, Section, Key };
+
+IniKind IniParse(const std::string& line, std::string* name, std::string* value) {
+  const std::string t = IniTrim(line);
+  if (t.empty() || t[0] == ';') return IniKind::Other;
+  if (t[0] == '[') {
+    size_t e = t.find(']');
+    if (e == std::string::npos) return IniKind::Other;
+    *name = IniTrim(t.substr(1, e - 1));
+    return IniKind::Section;
+  }
+  size_t eq = t.find('=');
+  if (eq == std::string::npos) return IniKind::Other;
+  *name = IniTrim(t.substr(0, eq));
+  std::string v = IniTrim(t.substr(eq + 1));
+  if (v.size() >= 2 && (v.front() == '"' || v.front() == '\'') && v.back() == v.front())
+    v = v.substr(1, v.size() - 2);
+  *value = v;
+  return IniKind::Key;
+}
+
+// The file's lines (empty if it does not exist); g_ini_mu is held.
+std::shared_ptr<const IniLines> IniLoad(const std::string& host) {
+  struct stat st;
+  if (stat(host.c_str(), &st) != 0) {
+    g_ini_cache.erase(host);
+    return std::make_shared<const IniLines>();
+  }
+  const long long ns = st.st_mtimespec.tv_sec * 1000000000LL + st.st_mtimespec.tv_nsec;
+  IniCacheEntry& e = g_ini_cache[host];
+  if (e.lines && e.mtime_ns == ns && e.size == st.st_size) return e.lines;
+  auto lines = std::make_shared<IniLines>();
+  if (FILE* f = std::fopen(host.c_str(), "rb")) {
+    std::string data;
+    char buf[65536];
+    size_t n;
+    while ((n = std::fread(buf, 1, sizeof buf, f)) > 0) data.append(buf, n);
+    std::fclose(f);
+    size_t pos = 0;
+    while (pos < data.size()) {
+      size_t nl = data.find('\n', pos);
+      if (nl == std::string::npos) nl = data.size();
+      size_t end = nl;
+      if (end > pos && data[end - 1] == '\r') end--;
+      lines->push_back(data.substr(pos, end - pos));
+      pos = nl + 1;
+    }
+  }
+  e.mtime_ns = ns;
+  e.size = st.st_size;
+  e.lines = lines;
+  return e.lines;
+}
+
+// [begin, end) of the first section called `app`: its header line to the
+// next header; false if there is none.
+bool IniSection(const IniLines& lines, const std::string& app, size_t* begin, size_t* end) {
+  const std::string want = IniLower(app);
+  bool in = false;
+  std::string name, value;
+  for (size_t i = 0; i < lines.size(); i++) {
+    if (IniParse(lines[i], &name, &value) != IniKind::Section) continue;
+    if (in) {
+      *end = i;
+      return true;
+    }
+    if (IniLower(name) == want) {
+      in = true;
+      *begin = i;
+    }
+  }
+  if (in) *end = lines.size();
+  return in;
+}
+
+bool IniGet(const IniLines& lines, const std::string& app, const std::string& key,
+            std::string* out) {
+  size_t b, e;
+  if (!IniSection(lines, app, &b, &e)) return false;
+  const std::string want = IniLower(key);
+  std::string name, value;
+  for (size_t i = b + 1; i < e; i++)
+    if (IniParse(lines[i], &name, &value) == IniKind::Key && IniLower(name) == want) {
+      *out = value;
+      return true;
+    }
+  return false;
+}
+
+// Writes `s` to a guest buffer of `size` bytes, truncated; `s` holds no
+// terminator of its own. Returns the number of bytes copied.
+uint32_t IniPut(gaddr buf, uint32_t size, const std::string& s) {
+  const uint32_t n = uint32_t(std::min<size_t>(s.size(), size - 1));
+  for (uint32_t i = 0; i < n; i++) Wr8(buf + i, uint8_t(s[i]));
+  Wr8(buf + n, 0);
+  return n;
+}
+
+}  // namespace
+
+// GetPrivateProfileStringA(app, key, default, buffer, size, file): a null
+// app lists the sections and a null key the keys of the section, as
+// strings separated by NULs and ended by a second one.
+HLE("kernel32.dll", GetPrivateProfileStringA, 6) {
+  const gaddr app = Arg(c, 0), key = Arg(c, 1), def = Arg(c, 2), buf = Arg(c, 3);
+  const uint32_t size = uint32_t(Arg(c, 4));
+  const std::string file = GStr(Arg(c, 5));
+  if (!buf || !size) return 0;
+  std::lock_guard<std::mutex> l(g_ini_mu);
+  const auto lines = IniLoad(HostPath(file));
+  if (app && key) {
+    std::string value;
+    if (!IniGet(*lines, GStr(app), GStr(key), &value)) value = def ? GStr(def) : std::string();
+    return IniPut(buf, size, value);
+  }
+  std::string list, name, value;
+  if (!app) {
+    std::vector<std::string> seen;
+    for (const auto& ln : *lines)
+      if (IniParse(ln, &name, &value) == IniKind::Section &&
+          std::find(seen.begin(), seen.end(), IniLower(name)) == seen.end()) {
+        seen.push_back(IniLower(name));
+        list += name + '\0';
+      }
+  } else {
+    size_t b, e;
+    if (IniSection(*lines, GStr(app), &b, &e))
+      for (size_t i = b + 1; i < e; i++)
+        if (IniParse((*lines)[i], &name, &value) == IniKind::Key) list += name + '\0';
+  }
+  const std::string full = list.empty() ? std::string(2, '\0') : list + '\0';
+  if (full.size() <= size) {
+    for (uint32_t i = 0; i < full.size(); i++) Wr8(buf + i, uint8_t(full[i]));
+    return uint32_t(list.size());
+  }
+  if (size < 2) {
+    Wr8(buf, 0);
+    return 0;
+  }
+  for (uint32_t i = 0; i < size - 2; i++) Wr8(buf + i, uint8_t(full[i]));
+  Wr8(buf + size - 2, 0);
+  Wr8(buf + size - 1, 0);
+  return size - 2;
+}
+
+// GetPrivateProfileIntA(app, key, default, file): the value as C's atoi
+// reads it ("163 //comment" is 163), the default if there is no value.
+HLE("kernel32.dll", GetPrivateProfileIntA, 4) {
+  const gaddr app = Arg(c, 0), key = Arg(c, 1);
+  const uint32_t def = uint32_t(Arg(c, 2));
+  if (!app || !key) return def;
+  const std::string file = GStr(Arg(c, 3));
+  std::lock_guard<std::mutex> l(g_ini_mu);
+  const auto lines = IniLoad(HostPath(file));
+  std::string value;
+  if (!IniGet(*lines, GStr(app), GStr(key), &value) || value.empty()) return def;
+  size_t i = 0;
+  bool neg = false;
+  if (value[i] == '-' || value[i] == '+') neg = value[i++] == '-';
+  uint32_t n = 0;
+  for (; i < value.size() && value[i] >= '0' && value[i] <= '9'; i++) n = n * 10 + uint32_t(value[i] - '0');
+  return neg ? 0u - n : n;
+}
+
+// WritePrivateProfileStringA(app, key, value, file): a null value deletes
+// the key, a null key the section; a null app only flushes (nothing here
+// is cached).
+HLE("kernel32.dll", WritePrivateProfileStringA, 4) {
+  const gaddr app = Arg(c, 0), key = Arg(c, 1), val = Arg(c, 2);
+  if (!app) return 1;
+  const std::string file = GStr(Arg(c, 3)), section = GStr(app);
+  const std::string host = HostPath(file, PathAccess::kUpdate);
+  std::lock_guard<std::mutex> l(g_ini_mu);
+  IniLines lines = *IniLoad(host);
+  size_t b, e;
+  const bool have = IniSection(lines, section, &b, &e);
+  if (!key) {
+    if (have) lines.erase(lines.begin() + b, lines.begin() + e);
+  } else {
+    const std::string k = GStr(key);
+    std::string name, value;
+    size_t at = std::string::npos, last = have ? b : 0;
+    if (have)
+      for (size_t i = b + 1; i < e; i++) {
+        if (!IniTrim(lines[i]).empty()) last = i;
+        if (at == std::string::npos && IniParse(lines[i], &name, &value) == IniKind::Key &&
+            IniLower(name) == IniLower(k))
+          at = i;
+      }
+    if (!val) {
+      if (at != std::string::npos) lines.erase(lines.begin() + at);
+    } else if (at != std::string::npos) {
+      lines[at] = k + "=" + GStr(val);
+    } else if (have) {
+      lines.insert(lines.begin() + last + 1, k + "=" + GStr(val));
+    } else {
+      if (!lines.empty() && !IniTrim(lines.back()).empty()) lines.push_back("");
+      lines.push_back("[" + section + "]");
+      lines.push_back(k + "=" + GStr(val));
+    }
+  }
+  std::string data;
+  for (const auto& ln : lines) data += ln + "\r\n";
+  const std::string tmp = host + ".tmp";
+  FILE* f = std::fopen(tmp.c_str(), "wb");
+  if (!f) {
+    SetLastError(5);  // ERROR_ACCESS_DENIED
+    return 0;
+  }
+  const bool ok = std::fwrite(data.data(), 1, data.size(), f) == data.size();
+  const bool closed = std::fclose(f) == 0;
+  if (!ok || !closed || std::rename(tmp.c_str(), host.c_str()) != 0) {
+    std::remove(tmp.c_str());
+    SetLastError(5);
+    return 0;
+  }
+  g_ini_cache.erase(host);
+  return 1;
+}
+
+// File APIs as the ANSI code page's: the runtime's file functions take
+// Windows-1252 names.
+HLE("kernel32.dll", AreFileApisANSI, 0) { return 1; }
 
 }  // namespace recomp::hle
