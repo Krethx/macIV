@@ -45,10 +45,19 @@ curl -fsSL https://raw.githubusercontent.com/tanmayisdumb/macIV/main/quick-insta
 > 🎮 **Controller or Keyboard/Mouse Required — No On-Screen Touch HUD:**
 > There is **no on-screen touch HUD** in the exported iPhone/iPad build. You **must** connect a game controller (DualSense, Xbox, MFi, etc.) or a keyboard and mouse setup to play on iPhones and iPads.
 
-**Requirements & How to Use:**
-- Requires full **Xcode** (with the iOS SDK) installed on your Mac, plus `cmake`, `ninja`, `pkg-config`, `glslang`, and `spirv-cross` (the script installs missing CLI tools via Homebrew if available).
-- Exports **`Grand Theft Auto IV.ipa`** directly into `~/Downloads` (install via TrollStore, Sideloadly, AltStore/SideStore, or Xcode — note that GTA IV requires extended virtual addressing / increased memory limit entitlements on iOS).
-- **Game Files:** After installing the `.ipa`, copy your GTA IV folder (`GTAIV.exe` v1.0.8.0, `pc/`, `common/`, and `TLAD`/`TBoGT` if present) into the **Files** app → **On My iPhone / On My iPad → Grand Theft Auto IV → `game/`** (or add `--with-data` after `--ipa` to bake the game files directly inside the `.ipa`). If your Mac copy is Steam Complete Edition (`v1.2.0.x`), the exporter also places the patched `v1.0.8.0` `GTAIV.exe` in `~/Downloads/GTAIV_1.0.8.0_for_iOS/` so you can drop it straight into `game/`.
+**Requirements & How It Works:**
+- **Mac Requirements:** Requires full **Xcode** (with the iOS SDK) installed on your Mac, plus `cmake`, `ninja`, `pkg-config`, `glslang`, and `spirv-cross` (the installer automatically installs missing CLI tools via Homebrew if available).
+- **Why the `.ipa` is only ~48 MB:** By default, `--ipa` exports **only the compiled iOS app & Metal runtime** (`~/Downloads/Grand Theft Auto IV.ipa`), **without** the 15–21 GB of GTA IV game assets. Sideloading tools like AltStore, SideStore, and Sideloadly extract, re-sign, and stream the `.ipa` over USB/Wi-Fi and typically fail or time out on 15–21 GB `.ipa` files.
+- **Adding Your Game Files (Default ~48 MB `.ipa`):**
+  1. Install `Grand Theft Auto IV.ipa` onto your iPhone/iPad (note: GTA IV requires the `extended-virtual-addressing` and `increased-memory-limit` entitlements — install with **TrollStore** or a **paid Apple Developer account/profile**; free 7-day Apple ID sideloading cannot grant the 4 GB virtual address space entitlement).
+  2. Copy your GTA IV game folder (containing `v1.0.8.0` `GTAIV.exe`, `pc/`, `common/`, and `TLAD`/`TBoGT` if present) into your device's **Files** app → **On My iPhone / On My iPad → Grand Theft Auto IV → `game/`** (or plug into your Mac and drag the `game` folder into **Finder → your device → Files → Grand Theft Auto IV**).
+  3. If your Mac source is Steam Complete Edition (`v1.2.0.x`), the exporter automatically saves the patched `v1.0.8.0` executable at `~/Downloads/GTAIV_1.0.8.0_for_iOS/GTAIV.exe` — replace `game/GTAIV.exe` with that file.
+- **Want an All-in-One `.ipa` With Game Files Baked Inside? (`--with-data`)**
+  If you prefer a single ~15–21 GB self-contained `.ipa` (for example with TrollStore or direct wired installs so you don't have to copy `game/` separately), add `--with-data`:
+  ```sh
+  curl -fsSL https://raw.githubusercontent.com/tanmayisdumb/macIV/main/quick-install.sh | bash -s -- --ipa --with-data
+  ```
+  The app automatically loads the bundled `GameData/` folder when `Documents/game/` isn't present.
 
 ---
 
