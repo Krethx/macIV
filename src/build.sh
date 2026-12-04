@@ -5,8 +5,8 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 
-BUILDER_URL="https://github.com/Awis13/liberty-pro-max/releases/download/v0.4.1-beta/Liberty.Pro.Max.Builder.zip"
-BUILDER_SHA256="80cd1bfddc1b899cff6030ab511dca01a05cd736882322cb46ce7ee816d64bb4"
+BUILDER_URL="https://github.com/Awis13/liberty-pro-max/releases/download/v0.6.0-beta/Liberty.Pro.Max.Builder.zip"
+BUILDER_SHA256="f13fec714dd4c8f9a60174543e5c894f94b12dbdc9516b60ac1816b44169de2c"
 
 echo "==> Building macIV..."
 
@@ -50,7 +50,7 @@ ACTUAL_SHA="$(shasum -a 256 "$ZIP_FILE" | awk '{print $1}')"
 if [ "$ACTUAL_SHA" != "$BUILDER_SHA256" ]; then
     echo "Warning: Checksum mismatch ($ACTUAL_SHA vs $BUILDER_SHA256), re-downloading..."
     rm -f "$ZIP_FILE"
-    rm -rf "$CACHE_DIR/extracted"
+    rm -rf "$CACHE_DIR/extracted" "$CACHE_DIR/work"
     curl -fsSL "$BUILDER_URL" -o "$ZIP_FILE"
 fi
 
@@ -85,6 +85,7 @@ cp -R "$KIT_SOURCE/include" "$APP_DIR/Contents/Resources/kit/"
 cp -R "$KIT_SOURCE/lib" "$APP_DIR/Contents/Resources/kit/"
 cp -R "$KIT_SOURCE/src" "$APP_DIR/Contents/Resources/kit/"
 cp "$KIT_SOURCE/recipe.json" "$APP_DIR/Contents/Resources/kit/"
+[ -d "$KIT_SOURCE/radio" ] && cp -R "$KIT_SOURCE/radio" "$APP_DIR/Contents/Resources/kit/"
 
 # quick-install.sh's ASI/DLL mod step (tools/asi) patches the cached kit for
 # one player's mods: the template gets the kit as it comes
@@ -275,9 +276,9 @@ cat << 'PLIST' > "$APP_DIR/Contents/Info.plist"
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.4.1</string>
+	<string>0.6.0</string>
 	<key>CFBundleVersion</key>
-	<string>0.4.1</string>
+	<string>0.6.0</string>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.games</string>
 	<key>LSMinimumSystemVersion</key>

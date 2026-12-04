@@ -17,8 +17,8 @@ set -euo pipefail
 
 RELEASE_URL="https://raw.githubusercontent.com/tanmayisdumb/macIV/main/macIV-macos-arm64.tar.gz"
 SIGNTOOL_URL="https://raw.githubusercontent.com/tanmayisdumb/macIV/main/signtool-arm64.tar.gz"
-BUILDER_URL="https://github.com/Awis13/liberty-pro-max/releases/download/v0.4.1-beta/Liberty.Pro.Max.Builder.zip"
-BUILDER_SHA256="80cd1bfddc1b899cff6030ab511dca01a05cd736882322cb46ce7ee816d64bb4"
+BUILDER_URL="https://github.com/Awis13/liberty-pro-max/releases/download/v0.6.0-beta/Liberty.Pro.Max.Builder.zip"
+BUILDER_SHA256="f13fec714dd4c8f9a60174543e5c894f94b12dbdc9516b60ac1816b44169de2c"
 EXPECTED_EXE_SHA256="3d90e7c516fa450ca002e5031e62c0f66b404590f33e6cc9793b0da4fffbfd0f"
 STEAM_CE_SHA256="08759a5516f9837920ea504436236bbab89d0826a8e4d04ff106345177b5345d"
 LEGACY_1070_SHA256="ab21c0d90d2ca1c697785aca9dcf44635e1f8d48aa0df1d737e9190bddf0cb4c"
@@ -387,7 +387,7 @@ ACTUAL_ZIP_SHA="$(shasum -a 256 "$BUILDER_ZIP" | awk '{print $1}')"
 if [ "$ACTUAL_ZIP_SHA" != "$BUILDER_SHA256" ]; then
 	printf '  %sWarning:%s Checksum mismatch, re-fetching...\n' "$GOLD" "$RESET"
 	rm -f "$BUILDER_ZIP"
-	rm -rf "$BUILDER_DIR/extracted"
+	rm -rf "$BUILDER_DIR/extracted" "$BUILDER_DIR/work"
 	curl -fsSL -o "$BUILDER_ZIP" "$BUILDER_URL"
 fi
 
@@ -673,11 +673,12 @@ BUILD_WORK="$BUILDER_DIR/work"
 if [ -d "$BUILD_WORK" ] && [ ! -f "$BUILD_WORK/gtaiv" ]; then
 	rm -rf "$BUILD_WORK/lto-cache" "$BUILD_WORK/gtaiv" 2>/dev/null || true
 fi
-# The translated code has to match the ASI/DLL mods: start over when they changed
-if [ -d "$BUILD_WORK" ] && [ "$(cat "$BUILD_WORK/.macIV-asi" 2>/dev/null || echo none)" != "$ASI_STAMP" ]; then
+# The translated code has to match the builder kit and ASI/DLL mods: start over when either changed
+if [ -d "$BUILD_WORK" ] && { [ "$(cat "$BUILD_WORK/.macIV-kit" 2>/dev/null || echo none)" != "$BUILDER_SHA256" ] || [ "$(cat "$BUILD_WORK/.macIV-asi" 2>/dev/null || echo none)" != "$ASI_STAMP" ]; }; then
 	rm -rf "$BUILD_WORK"
 fi
 mkdir -p "$BUILD_WORK"
+echo "$BUILDER_SHA256" > "$BUILD_WORK/.macIV-kit"
 echo "$ASI_STAMP" > "$BUILD_WORK/.macIV-asi"
 
 BUILD_SRC="$ASSET_SRC"
