@@ -6,9 +6,11 @@
 # Renders natively through Metal, supports high refresh rates (120Hz ProMotion),
 # ultrawide screens, modern game controllers, and activates macOS Game Mode automatically.
 #
-# Usage: quick-install.sh [--dmg] [game_files_dir]
+# Usage: quick-install.sh [--dmg | --ipa [--with-data]] [game_files_dir]
 #   --dmg            also wrap the app in a drag-to-Applications
 #                    "Grand Theft Auto IV.dmg"
+#   --ipa            export an iPhone/iPad "Grand Theft Auto IV.ipa" to ~/Downloads
+#   --with-data      (with --ipa) bake game assets inside the .ipa bundle
 #   game_files_dir   optional folder that contains the game files (GTAIV.exe, pc/, common/)
 #                    or a .app that contains them (Steam, Wine, CrossOver wrapper).
 #                    If omitted, the script auto-detects Steam, existing installs,
@@ -183,10 +185,14 @@ run_task() {
 # Options & Compatibility
 # ---------------------------------------------------------------------------
 WANT_DMG=no
+WANT_IPA=no
+IPA_WITH_DATA=no
 GAME_ARG=""
 for arg in "$@"; do
 	case "$arg" in
 		--dmg) WANT_DMG=yes ;;
+		--ipa) WANT_IPA=yes ;;
+		--with-data) IPA_WITH_DATA=yes ;;
 		*) GAME_ARG="$arg" ;;
 	esac
 done
@@ -314,6 +320,11 @@ if ! xcode-select -p >/dev/null 2>&1; then
 	printf '  Triggering installation prompt now...\n'
 	xcode-select --install || true
 	die "please complete the Apple Command Line Tools installation dialog, then run this installer again"
+fi
+if [ "$WANT_IPA" = yes ] && ! xcrun --sdk iphoneos --show-sdk-path >/dev/null 2>&1; then
+	die "Xcode.app (with the iOS SDK) is required for --ipa export" \
+		"Install Xcode from the App Store and select it:" \
+		"  sudo xcode-select -s /Applications/Xcode.app/Contents/Developer"
 fi
 ok "Apple Command Line Tools ready"
 
@@ -658,6 +669,42 @@ fi
 # ---------------------------------------------------------------------------
 # Step 4: Translating & compiling native game engine
 # ---------------------------------------------------------------------------
+if [ "$WANT_IPA" = yes ]; then
+	step "Building & exporting $APP_NAME.ipa for iPhone & iPad"
+	IPA_SCRIPT="$TMP/build_ipa.sh"
+	if [ -f "$SCRIPT_DIR/tools/ipa/build_ipa.sh" ]; then
+		cp "$SCRIPT_DIR/tools/ipa/build_ipa.sh" "$IPA_SCRIPT"
+	else
+		curl -fsSL "https://raw.githubusercontent.com/tanmayisdumb/macIV/main/tools/ipa/build_ipa.sh" -o "$IPA_SCRIPT" \
+			|| die "failed to download iOS IPA builder script"
+	fi
+	chmod +x "$IPA_SCRIPT"
+	ASSET_SRC="$ASSET_SRC" \
+	PATCHED_EXE="$PATCHED_EXE" \
+	BUILDER_APP="$BUILDER_APP" \
+	BUILDER_SHA256="$BUILDER_SHA256" \
+	ASI_STAMP="$ASI_STAMP" \
+	ASI_OUT="$ASI_OUT" \
+	SCRIPT_DIR="$SCRIPT_DIR" \
+	IPA_WITH_DATA="$IPA_WITH_DATA" \
+	DL="$DL" \
+	APP_NAME="$APP_NAME" \
+		bash "$IPA_SCRIPT" || die "IPA export failed"
+
+	printf '\n%s✔ Done!%s %s\n' "$GREEN$BOLD" "$RESET" "$DL/$APP_NAME.ipa is ready."
+	printf '  %sNote:%s There is %sno on-screen touch HUD%s — connect a game controller or keyboard/mouse setup on your iPhone/iPad.\n' \
+		"$GOLD$BOLD" "$RESET" "$BOLD" "$RESET"
+	if [ "$IPA_WITH_DATA" = no ]; then
+		printf '  Copy your GTA IV game files into Files app -> On My iPhone/iPad -> %s -> game/\n' "$APP_NAME"
+		if [ -n "$PATCHED_EXE" ]; then
+			printf '  Replace game/GTAIV.exe with the patched v1.0.8.0 exe saved at: %s/GTAIV_1.0.8.0_for_iOS/GTAIV.exe\n' "$DL"
+		fi
+	fi
+	printf '\n'
+	open -R "$DL/$APP_NAME.ipa" 2>/dev/null || true
+	exit 0
+fi
+
 step "Translating & compiling native game engine"
 
 # Check available disk space (recompilation, LTO bitcode, and assets require ~25-30 GB free)

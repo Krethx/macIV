@@ -34,6 +34,24 @@ When Finder opens, **drag Grand Theft Auto IV into Applications** — or just do
 
 ---
 
+## 📱 Exporting `.ipa` for iPhone & iPad
+
+You can also export a sideloadable **`Grand Theft Auto IV.ipa`** for iPhone and iPad (iOS/iPadOS 17+) from your Mac by adding `--ipa` to the end of the one-line command:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/tanmayisdumb/macIV/main/quick-install.sh | bash -s -- --ipa
+```
+
+> 🎮 **Controller or Keyboard/Mouse Required — No On-Screen Touch HUD:**
+> There is **no on-screen touch HUD** in the exported iPhone/iPad build. You **must** connect a game controller (DualSense, Xbox, MFi, etc.) or a keyboard and mouse setup to play on iPhones and iPads.
+
+**Requirements & How to Use:**
+- Requires full **Xcode** (with the iOS SDK) installed on your Mac, plus `cmake`, `ninja`, `pkg-config`, `glslang`, and `spirv-cross` (the script installs missing CLI tools via Homebrew if available).
+- Exports **`Grand Theft Auto IV.ipa`** directly into `~/Downloads` (install via TrollStore, Sideloadly, AltStore/SideStore, or Xcode — note that GTA IV requires extended virtual addressing / increased memory limit entitlements on iOS).
+- **Game Files:** After installing the `.ipa`, copy your GTA IV folder (`GTAIV.exe` v1.0.8.0, `pc/`, `common/`, and `TLAD`/`TBoGT` if present) into the **Files** app → **On My iPhone / On My iPad → Grand Theft Auto IV → `game/`** (or add `--with-data` after `--ipa` to bake the game files directly inside the `.ipa`). If your Mac copy is Steam Complete Edition (`v1.2.0.x`), the exporter also places the patched `v1.0.8.0` `GTAIV.exe` in `~/Downloads/GTAIV_1.0.8.0_for_iOS/` so you can drop it straight into `game/`.
+
+---
+
 ## 📥 Downloading from Steam on macOS
 
 Because Steam for Mac does not let you install Windows games directly through the Steam GUI, here are the two easiest ways to download your legitimate PC files directly on macOS:
