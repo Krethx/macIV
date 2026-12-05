@@ -276,7 +276,8 @@ EOF
 # 5. Lift GTAIV.exe (+ ASI mods) to C++ for iOS compilation
 # ---------------------------------------------------------------------------
 EXE_FILE="${PATCHED_EXE:-$ASSET_SRC/GTAIV.exe}"
-LIFT_STAMP="${BUILDER_SHA256}:${ASI_STAMP}:$(shasum -a 256 "$EXE_FILE" | awk '{print $1}')"
+KIT_PATCH_STAMP="$(cat "$KIT_DIR/manifest/gtaiv.manifest" "$KIT_DIR/src/language.cpp" "$KIT_DIR/src/community_fixes.cpp" "$KIT_DIR/src/korean_patch.inc" 2>/dev/null | shasum -a 256 | awk '{print $1}')"
+LIFT_STAMP="${BUILDER_SHA256}:${ASI_STAMP}:${KIT_PATCH_STAMP}:$(shasum -a 256 "$EXE_FILE" | awk '{print $1}')"
 GEN_DIR="$REPO_DIR/generated"
 
 if [ "$(cat "$GEN_DIR/.maciv-lift" 2>/dev/null || echo "")" != "$LIFT_STAMP" ]; then
@@ -287,7 +288,8 @@ if [ "$(cat "$GEN_DIR/.maciv-lift" 2>/dev/null || echo "")" != "$LIFT_STAMP" ]; 
     MAC_WORK="/tmp/maciv_builder/work"
     if [ -d "$MAC_WORK/generated" ] \
         && [ "$(cat "$MAC_WORK/.macIV-kit" 2>/dev/null || echo none)" = "$BUILDER_SHA256" ] \
-        && [ "$(cat "$MAC_WORK/.macIV-asi" 2>/dev/null || echo none)" = "$ASI_STAMP" ]; then
+        && [ "$(cat "$MAC_WORK/.macIV-asi" 2>/dev/null || echo none)" = "$ASI_STAMP" ] \
+        && [ "$(cat "$MAC_WORK/.macIV-patch" 2>/dev/null || echo none)" = "$KIT_PATCH_STAMP" ]; then
         cp "$MAC_WORK/generated"/gen_*.cpp "$GEN_DIR/"
     else
         EXTRA_LIFT=()

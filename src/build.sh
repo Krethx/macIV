@@ -225,6 +225,11 @@ void hook_007D8C44(Ctx& c) { CmpFlags<1>(c, 0, 0); }
 EOF
 fi
 
+# Apply native KoreanPatch support
+if [ -f "$ROOT_DIR/tools/lang/apply_korean_patch.py" ] && [ -f "$ROOT_DIR/tools/lang/korean_patch.inc" ]; then
+    python3 "$ROOT_DIR/tools/lang/apply_korean_patch.py" --kit "$EXTRACT_DIR/Liberty Pro Max Builder.app/Contents/Resources/kit"
+fi
+
 # Copy Builder app binary for headless / GUI builds
 mkdir -p "$APP_DIR/Contents/Resources/builder"
 cp "$EXTRACT_DIR/Liberty Pro Max Builder.app/Contents/MacOS/Builder" "$APP_DIR/Contents/Resources/builder/Builder"

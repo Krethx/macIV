@@ -563,6 +563,24 @@ with open(path, 'w') as f:
 EOF
 fi
 
+# Native KoreanPatch support (tools/lang/korean_patch.inc)
+LANG_TOOLS="$TMP/lang_tools"
+mkdir -p "$LANG_TOOLS"
+for f in korean_patch.inc apply_korean_patch.py; do
+	if [ -f "$SCRIPT_DIR/tools/lang/$f" ]; then
+		cp "$SCRIPT_DIR/tools/lang/$f" "$LANG_TOOLS/$f"
+	else
+		curl -fsSL "https://raw.githubusercontent.com/tanmayisdumb/macIV/main/tools/lang/$f" -o "$LANG_TOOLS/$f" 2>/dev/null || true
+	fi
+done
+if [ -f "$LANG_TOOLS/korean_patch.inc" ] && [ -f "$LANG_TOOLS/apply_korean_patch.py" ]; then
+	if [ -f "$BUILDER_ZIP" ] && [ -f "$BUILDER_APP/Contents/Resources/kit/src/language.cpp" ]; then
+		unzip -p "$BUILDER_ZIP" "Liberty Pro Max Builder.app/Contents/Resources/kit/src/language.cpp" > "$BUILDER_APP/Contents/Resources/kit/src/language.cpp" 2>/dev/null || true
+	fi
+	python3 "$LANG_TOOLS/apply_korean_patch.py" --kit "$BUILDER_APP/Contents/Resources/kit" \
+		|| die "failed to configure KoreanPatch runtime hooks"
+fi
+
 # ASI / DLL mods (tools/asi, README "ASI / DLL Mods"). There is no x86
 # emulator at run time, so the mods in the game folder (*.asi there, in
 # scripts/ or plugins/, and the DLLs listed in macIV-dlls.txt) are translated
@@ -666,6 +684,8 @@ else
 	fi
 fi
 
+PATCH_STAMP="$(cat "$KIT_DIR/manifest/gtaiv.manifest" "$KIT_DIR/src/language.cpp" "$KIT_DIR/src/community_fixes.cpp" "$KIT_DIR/src/korean_patch.inc" 2>/dev/null | shasum -a 256 | awk '{print $1}')"
+
 # ---------------------------------------------------------------------------
 # Step 4: Translating & compiling native game engine
 # ---------------------------------------------------------------------------
@@ -720,13 +740,14 @@ BUILD_WORK="$BUILDER_DIR/work"
 if [ -d "$BUILD_WORK" ] && [ ! -f "$BUILD_WORK/gtaiv" ]; then
 	rm -rf "$BUILD_WORK/lto-cache" "$BUILD_WORK/gtaiv" 2>/dev/null || true
 fi
-# The translated code has to match the builder kit and ASI/DLL mods: start over when either changed
-if [ -d "$BUILD_WORK" ] && { [ "$(cat "$BUILD_WORK/.macIV-kit" 2>/dev/null || echo none)" != "$BUILDER_SHA256" ] || [ "$(cat "$BUILD_WORK/.macIV-asi" 2>/dev/null || echo none)" != "$ASI_STAMP" ]; }; then
+# The translated code has to match the builder kit, macIV patches, and ASI/DLL mods: start over when any changed
+if [ -d "$BUILD_WORK" ] && { [ "$(cat "$BUILD_WORK/.macIV-kit" 2>/dev/null || echo none)" != "$BUILDER_SHA256" ] || [ "$(cat "$BUILD_WORK/.macIV-asi" 2>/dev/null || echo none)" != "$ASI_STAMP" ] || [ "$(cat "$BUILD_WORK/.macIV-patch" 2>/dev/null || echo none)" != "$PATCH_STAMP" ]; }; then
 	rm -rf "$BUILD_WORK"
 fi
 mkdir -p "$BUILD_WORK"
 echo "$BUILDER_SHA256" > "$BUILD_WORK/.macIV-kit"
 echo "$ASI_STAMP" > "$BUILD_WORK/.macIV-asi"
+echo "$PATCH_STAMP" > "$BUILD_WORK/.macIV-patch"
 
 BUILD_SRC="$ASSET_SRC"
 if [ -n "$PATCHED_EXE" ]; then

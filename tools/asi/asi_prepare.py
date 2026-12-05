@@ -85,6 +85,7 @@ INCOMPATIBLE = [
      "FusionFix patches the game's x86 code; Liberty Pro Max has its own fixes"),
     ("*fusionfix*.asi", "patches the game's x86 code"),
     ("zolikapatch.asi", "patches the game's x86 code"),
+    ("koreanpatch*.asi", "handled natively by macIV's built-in KoreanPatch support"),
     ("scripthookdotnet.asi", "a .NET assembly"),
     ("*.net.dll", "a .NET assembly"),
 ]
