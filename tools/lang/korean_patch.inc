@@ -40,6 +40,7 @@ void f_008AA2B0_lifted(Ctx& c);
 void f_008A3620_lifted(Ctx& c);
 void f_00873F20_lifted(Ctx& c);
 void f_00874040_lifted(Ctx& c);
+void f_00884110_lifted(Ctx& c);
 void f_008843E0_lifted(Ctx& c);
 void f_004B42C0_lifted(Ctx& c);
 
@@ -55,6 +56,10 @@ constexpr gaddr kKpFontTableBase = 0x011EC930;   // font[0] start (stride 0x258)
 constexpr gaddr kKpFontTexOffset = 0x240;        // tex pointer inside font struct
 constexpr gaddr kKpFontStride = 0x258;
 constexpr gaddr kKpCharMap = 0x011ED290;         // uint16_t[(font*3+sub)*256 + ch]
+constexpr gaddr kKpSlotFontOverride = 0x00F360E8;  // int32_t (-1 = TLS font slot)
+constexpr gaddr kKpSlotTableBase = 0x011F5BCC;     // slot[0..1] font state (stride 0x48)
+constexpr uint32_t kKpSlotStride = 0x48;
+constexpr uint32_t kKpSlotFontOffset = 0x24;       // +0x24 = font, +0x25 = subfont
 constexpr gaddr kKpRenderSubFont = 0x00F38139;   // uint8_t
 constexpr gaddr kKpRenderFont = 0x00F3813D;      // uint8_t
 constexpr gaddr kKpScriptNarrowBuf = 0x011FB738; // 2 x 0x800 buffers
@@ -480,11 +485,21 @@ inline void SwitchSlot2Tex(Ctx& c, uint32_t tex) {
   CallGuest(c, kFnSetTexture, {tex, 1});
 }
 
+inline uint32_t GetFontSlot(const Ctx& c) {
+  const uint32_t ovr = Rd32(kKpSlotFontOverride);
+  if (ovr != 0xFFFFFFFFu) return ovr;
+  const uint32_t tls_arr = Rd32(c.fs_base + 0x2Cu);
+  const uint32_t tls_idx = Rd32(0x01744224);
+  const uint32_t tls_blk = Rd32(tls_arr + tls_idx * 4u);
+  return (Rd32(tls_blk + 0x74) >> 2) & 1u;
+}
+
 template <typename LiftedFn>
-inline void CallWithMappedWidth(Ctx& c, LiftedFn lifted, uint32_t glyph_code) {
+inline void CallWithMappedWidth(Ctx& c, LiftedFn lifted, gaddr font_va, gaddr sub_va,
+                                uint32_t glyph_code) {
   const State& st = GetState();
-  const uint8_t orig_font = Rd8(kKpRenderFont);
-  const uint8_t orig_sub = Rd8(kKpRenderSubFont);
+  const uint8_t orig_font = Rd8(font_va);
+  const uint8_t orig_sub = Rd8(sub_va);
   const int atlas_idx =
       (t_draw.active && glyph_code < static_cast<uint32_t>(kGlyphMapSize))
           ? t_draw.atlas_idx
@@ -507,11 +522,11 @@ inline void CallWithMappedWidth(Ctx& c, LiftedFn lifted, uint32_t glyph_code) {
     }
   }
 
-  Wr8(kKpRenderFont, 2);
-  Wr8(kKpRenderSubFont, 0);
+  Wr8(font_va, 2);
+  Wr8(sub_va, 0);
   lifted(c);
-  Wr8(kKpRenderFont, orig_font);
-  Wr8(kKpRenderSubFont, orig_sub);
+  Wr8(font_va, orig_font);
+  Wr8(sub_va, orig_sub);
   if (restore_width) Wr8(width_va, orig_width);
 }
 
@@ -544,13 +559,25 @@ void hook_00887D29(Ctx& c) {
   hook::CmpFlags<4>(c, Rd32(0x0112D788), 2);
 }
 
-// Glyphs: width calculations (render width & layout width).
+// Glyphs: width calculations (render width, draw layout width, and slot string-measure width).
 void f_00873F20(Ctx& c) {
-  korean_patch::CallWithMappedWidth(c, f_00873F20_lifted, Rd32(c.esp + 4) & 0xFFFFu);
+  korean_patch::CallWithMappedWidth(c, f_00873F20_lifted, korean_patch::kKpRenderFont,
+                                    korean_patch::kKpRenderSubFont, Rd32(c.esp + 4) & 0xFFFFu);
 }
 
 void f_00874040(Ctx& c) {
-  korean_patch::CallWithMappedWidth(c, f_00874040_lifted, Rd32(c.esp + 4) & 0xFFFFu);
+  korean_patch::CallWithMappedWidth(c, f_00874040_lifted, korean_patch::kKpRenderFont,
+                                    korean_patch::kKpRenderSubFont, Rd32(c.esp + 4) & 0xFFFFu);
+}
+
+void f_00884110(Ctx& c) {
+  const uint32_t slot = korean_patch::GetFontSlot(c);
+  if (slot >= 2) return f_00884110_lifted(c);
+  const gaddr font_va =
+      korean_patch::kKpSlotTableBase + slot * korean_patch::kKpSlotStride +
+      korean_patch::kKpSlotFontOffset;
+  korean_patch::CallWithMappedWidth(c, f_00884110_lifted, font_va, font_va + 1,
+                                    Rd32(c.esp + 4) & 0xFFFFu);
 }
 
 // Fonts_glyph_draw (float x, float y, uint32_t glyph, uint8_t flag).

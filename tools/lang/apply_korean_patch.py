@@ -14,6 +14,7 @@ hook 008876B5 008876BA   # font4 loaded (non-streamed): also load font4g / font4
 hook 00887D29 00887D30   # font4 loaded (streamed/reloaded): also load font4g / font4b
 replace 00873F20 Fonts_RenderGlyphWidth
 replace 00874040 Fonts_LayoutGlyphWidth
+replace 00884110 Fonts_SlotCharWidth
 replace 008843E0 Fonts_GlyphDraw
 hook 00884A0F 00884A14   # Fonts_GlyphDraw quad call: remap UV coords for compact atlases
 hook 0088A1ED 0088A1F3   # Fonts_RenderBatch: keep bound shader texture synced
