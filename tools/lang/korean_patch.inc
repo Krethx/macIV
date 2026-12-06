@@ -485,7 +485,10 @@ inline void CallWithMappedWidth(Ctx& c, LiftedFn lifted, uint32_t glyph_code) {
   const State& st = GetState();
   const uint8_t orig_font = Rd8(kKpRenderFont);
   const uint8_t orig_sub = Rd8(kKpRenderSubFont);
-  const int atlas_idx = MapAtlas(st, orig_font, orig_sub, glyph_code);
+  const int atlas_idx =
+      (t_draw.active && glyph_code < static_cast<uint32_t>(kGlyphMapSize))
+          ? t_draw.atlas_idx
+          : MapAtlas(st, orig_font, orig_sub, glyph_code);
   if (atlas_idx < 0) return lifted(c);
 
   const Atlas& a = st.atlases[atlas_idx];
@@ -557,7 +560,12 @@ void f_008843E0(Ctx& c) {
   const uint8_t orig_font = Rd8(korean_patch::kKpRenderFont);
   const uint8_t orig_sub = Rd8(korean_patch::kKpRenderSubFont);
   const int atlas_idx = korean_patch::MapAtlas(st, orig_font, orig_sub, glyph);
-  if (atlas_idx < 0) return f_008843E0_lifted(c);
+  if (atlas_idx < 0) {
+    if (st.enabled && orig_font == 2 && !st.atlases.empty() && st.atlases[0].tex) {
+      korean_patch::SwitchSlot2Tex(c, st.atlases[0].tex);
+    }
+    return f_008843E0_lifted(c);
+  }
 
   const uint32_t tex = st.atlases[atlas_idx].tex;
   if (tex) korean_patch::SwitchSlot2Tex(c, tex);
@@ -573,13 +581,14 @@ void f_008843E0(Ctx& c) {
 }
 
 // Before call 0x00884300 inside Fonts_glyph_draw: remap UV quad when drawing from a compact atlas.
+// Args on stack at 0x00884A0F: [esp+0]=screen_rect, [esp+4]=uv_quad, [esp+8]=color, [esp+12]=flag.
 void hook_00884A0F(Ctx& c) {
   const auto& d = korean_patch::t_draw;
   const auto& st = korean_patch::GetState();
   if (d.active && d.atlas_idx >= 0 && d.atlas_idx < static_cast<int>(st.atlases.size())) {
     const auto& atlas = st.atlases[d.atlas_idx];
     if (atlas.compact) {
-      const uint32_t uv_va = Rd32(c.esp);
+      const uint32_t uv_va = Rd32(c.esp + 4);
       const float u0 = hook::RdF32(uv_va);
       const float v0 = hook::RdF32(uv_va + 4);
       const float u1 = hook::RdF32(uv_va + 8);
@@ -615,7 +624,11 @@ void hook_00884A0F(Ctx& c) {
 // Fonts_render_batch: ensure bound shader texture matches current font slot before rendering.
 void hook_0088A1ED(Ctx& c) {
   const uint8_t rf = Rd8(korean_patch::kKpRenderFont);
-  if (korean_patch::Enabled() && rf < 4) {
+  const auto& st = korean_patch::GetState();
+  if (st.enabled && rf < 4) {
+    if (rf == 2 && !st.atlases.empty() && st.atlases[0].tex) {
+      korean_patch::SwitchSlot2Tex(c, st.atlases[0].tex);
+    }
     const uint32_t tex = Rd32(korean_patch::kKpFontTableBase + rf * korean_patch::kKpFontStride +
                               korean_patch::kKpFontTexOffset);
     if (tex) {
